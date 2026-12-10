@@ -1,44 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>크라운 기어 생성기 (STEP/STL 내보내기)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: "Malgun Gothic","Apple SD Gothic Neo",sans-serif; background:#1b1d22; color:#e8e8ec; }
+  #app { display:flex; height:100%; }
+  #panel {
+    width: 340px; min-width:340px; padding:18px; background:#24262c;
+    overflow-y:auto; border-right:1px solid #3a3d45;
+  }
+  #panel h1 { font-size:17px; margin:0 0 4px 0; color:#fff; }
+  #panel p.desc { font-size:12px; color:#9aa0ab; margin:0 0 16px 0; line-height:1.5; }
+  fieldset { border:1px solid #3a3d45; border-radius:8px; margin-bottom:14px; padding:10px 12px 14px; }
+  legend { font-size:12px; color:#8fd3ff; padding:0 6px; }
+  label { display:block; font-size:12px; margin-top:8px; margin-bottom:3px; color:#c7cad1; }
+  input[type="number"] {
+    width:100%; padding:6px 8px; background:#1b1d22; border:1px solid #42454e;
+    border-radius:6px; color:#fff; font-size:13px;
+  }
+  .row { display:flex; gap:8px; }
+  .row > div { flex:1; }
+  button {
+    width:100%; padding:10px; margin-top:8px; border:none; border-radius:8px;
+    font-size:13px; font-weight:600; cursor:pointer; transition:.15s;
+  }
+  #btnRebuild { background:#3d7eff; color:#fff; }
+  #btnRebuild:hover { background:#5b90ff; }
+  #btnStep { background:#2ecc71; color:#06240f; }
+  #btnStep:hover { background:#4fe08b; }
+  #btnStl { background:#ffb020; color:#2a1900; }
+  #btnStl:hover { background:#ffc24d; }
+  #status { font-size:12px; margin-top:12px; padding:8px 10px; border-radius:6px; background:#1b1d22; color:#9aa0ab; min-height:16px; white-space:pre-wrap; }
+  #status.error { color:#ff6b6b; }
+  #stats { font-size:12px; color:#9aa0ab; margin-top:10px; line-height:1.7; }
+  #stats b { color:#e8e8ec; }
+  #viewer { flex:1; position:relative; }
+  #viewer canvas { display:block; }
+  .chk { display:flex; align-items:center; gap:6px; margin-top:10px; font-size:12px; color:#c7cad1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1>크라운 기어(Crown Gear) 생성기</h1>
+    <p class="desc">
+      페이스(크라운) 기어를 파라메트릭으로 생성해 3D로 미리보고, STEP(.stp) 또는 STL로 내보냅니다.
+      치형은 정밀 인볼류트가 아닌 단순화된 직선(사다리꼴) 치형이며, 톱니 높이는 외측에서 중심 쪽으로 선형 테이퍼됩니다.
+    </p>
 
-# TeleVision 폴더에서 실행
-cd ~/TeleVision
-source /opt/ros/humble/setup.bash
-source tv_env/bin/activate
-export PYTHONPATH=$(pwd):$PYTHONPATH
+    <fieldset>
+      <legend>기어 치형 (Tooth)</legend>
+      <div class="row">
+        <div>
+          <label>잇수 (N)</label>
+          <input type="number" id="teeth" value="16" min="4" step="1">
+        </div>
+        <div>
+          <label>모듈 (m, mm)</label>
+          <input type="number" id="moduleVal" value="3" min="0.1" step="0.1">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>어덴덤 계수</label>
+          <input type="number" id="addendumCoeff" value="1.0" min="0.2" step="0.05">
+        </div>
+        <div>
+          <label>이뿌리 비율 (Ri/Ro)</label>
+          <input type="number" id="innerRatio" value="0.35" min="0.05" max="0.9" step="0.01">
+        </div>
+      </div>
+      <label>톱니 폭 비율 (피치 대비, 0.05~0.95)</label>
+      <input type="number" id="toothFactor" value="0.5" min="0.05" max="0.95" step="0.01">
+    </fieldset>
 
-# 핵심 모듈 임포트 테스트
-python -c "
-import sys
-print('PYTHONPATH:', [p for p in sys.path if 'TeleVision' in p or 'ros' in p])
+    <fieldset>
+      <legend>기어 몸체 (Body)</legend>
+      <div class="row">
+        <div>
+          <label>보어 지름 (mm)</label>
+          <input type="number" id="boreDiameter" value="10" min="0.5" step="0.5">
+        </div>
+        <div>
+          <label>허브 두께 (mm)</label>
+          <input type="number" id="thickness" value="8" min="0.5" step="0.5">
+        </div>
+      </div>
+      <label>원호 분할수 (보어/외곽 원 매끄러움)</label>
+      <input type="number" id="arcSegments" value="3" min="1" max="8" step="1">
+    </fieldset>
 
-try:
-    import rclpy
-    print('✅ ROS 2 연결 성공')
-except ImportError as e:
-    print('❌ ROS 2 연결 실패:', e)
+    <button id="btnRebuild">다시 그리기</button>
+    <button id="btnStep">STEP(.stp) 다운로드</button>
+    <button id="btnStl">STL 다운로드</button>
 
-try:
-    import pinocchio
-    print('✅ Pinocchio 로드 성공')
-except ImportError as e:
-    print('❌ Pinocchio 로드 실패:', e)
+    <label class="chk"><input type="checkbox" id="wireframe"> 와이어프레임 보기</label>
 
-print('🚀 실행 준비 완료!')"
+    <div id="status">준비됨</div>
+    <div id="stats"></div>
+  </aside>
 
+  <main id="viewer"></main>
+</div>
 
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/* ===================== 기하 생성: 크라운 기어 ===================== */
+function buildCrownGear(p) {
+  const N = p.teeth;
+  const m = p.module;
+  const Rp = m * N / 2;
+  const ao = m * p.addendumCoeff;
+  const Ro = Rp + ao;
+  const Ri = Ro * p.innerRatio;
+  const Rb = p.boreDiameter / 2;
+  const T = p.thickness;
+  const arcSegs = Math.max(1, p.arcSegments | 0);
 
+  if (!(N >= 4)) throw new Error('잇수는 4 이상이어야 합니다.');
+  if (!(m > 0)) throw new Error('모듈은 0보다 커야 합니다.');
+  if (!(Ri > 0 && Ri < Ro)) throw new Error('이뿌리 비율(Ri/Ro)이 올바르지 않습니다.');
+  if (!(Rb > 0 && Rb < Ri * 0.95)) throw new Error('보어 반지름이 내측 반지름(Ri)보다 충분히 작아야 합니다.');
+  if (!(p.toothFactor > 0.05 && p.toothFactor < 0.95)) throw new Error('톱니 폭 비율은 0.05~0.95 사이여야 합니다.');
 
-# 방법 1: pip 직접 설치 (가장 간단)
-pip install pin
+  const pitchAngle = 2 * Math.PI / N;
+  const toothAngle = pitchAngle * p.toothFactor;
 
-# 방법 2: 시스템 패키지 활용 (추천)
-sudo apt install python3-pinocchio
-# 또는 ROS 2 버전
-sudo apt install ros-humble-pinocchio
+  const starts = [], ends = [];
+  for (let i = 0; i < N; i++) {
+    const s = i * pitchAngle;
+    starts.push(s);
+    ends.push(s + toothAngle);
+  }
+  const boundary = [];
+  for (let i = 0; i < N; i++) { boundary.push(starts[i]); boundary.push(ends[i]); }
 
-# 방법 3: 소스 빌드 (최후 수단)
-sudo apt install libeigen3-dev libboost-all-dev cmake
-git clone --recursive https://github.com/stack-of-tasks/pinocchio.git
-cd pinocchio && mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release -DPYTHON_EXECUTABLE=$(which python3)
-make -j4 && sudo make install
+  function ringAngles(segs) {
+    const out = [];
+    const n = boundary.length;
+    for (let k = 0; k < n; k++) {
+      let a0 = boundary[k];
+      let a1 = boundary[(k + 1) % n];
+      if (a1 <= a0) a1 += Math.PI * 2;
+      for (let s = 0; s < segs; s++) out.push(a0 + (a1 - a0) * s / segs);
+    }
+    return out;
+  }
 
+  const pt = (r, a, z) => [r * Math.cos(a), r * Math.sin(a), z];
+  const tris = [];
+  const addTri = (a, b, c) => tris.push([a, b, c]);
+  const addQuad = (a, b, c, d) => { addTri(a, b, c); addTri(a, c, d); };
+
+  function flatAnnulus(rInner, rOuter, z, facingUp, angles) {
+    const n = angles.length;
+    for (let k = 0; k < n; k++) {
+      const a0 = angles[k], a1 = angles[(k + 1) % n];
+      const pin0 = pt(rInner, a0, z), pin1 = pt(rInner, a1, z);
+      const pout0 = pt(rOuter, a0, z), pout1 = pt(rOuter, a1, z);
+      if (facingUp) addQuad(pin0, pout0, pout1, pin1);
+      else addQuad(pin1, pout1, pout0, pin0);
+    }
+  }
+  function cylinderWall(r, zBottom, zTop, outward, angles) {
+    const n = angles.length;
+    for (let k = 0; k < n; k++) {
+      const a0 = angles[k], a1 = angles[(k + 1) % n];
+      const b0 = pt(r, a0, zBottom), b1 = pt(r, a1, zBottom);
+      const t0 = pt(r, a0, zTop), t1 = pt(r, a1, zTop);
+      if (outward) addQuad(b0, b1, t1, t0);
+      else addQuad(b0, t0, t1, b1);
+    }
+  }
+
+  const ringA = ringAngles(arcSegs);
+  flatAnnulus(Rb, Ro, -T, false, ringA);   // 바닥면 (아래 방향)
+  flatAnnulus(Rb, Ri, 0, true, ringA);     // 이뿌리 안쪽 평평한 윗면
+  cylinderWall(Rb, -T, 0, false, ringA);   // 보어 내벽
+  cylinderWall(Ro, -T, 0, true, ringA);    // 외곽 몸체 측벽
+
+  for (let i = 0; i < N; i++) {
+    const s = starts[i], e = ends[i];
+    const nextS = starts[(i + 1) % N];
+    const Ri_s0 = pt(Ri, s, 0), Ri_e0 = pt(Ri, e, 0);
+    const Ro_s0 = pt(Ro, s, 0), Ro_e0 = pt(Ro, e, 0);
+    const Ro_sA = pt(Ro, s, ao), Ro_eA = pt(Ro, e, ao);
+    const Ri_ns0 = pt(Ri, nextS, 0), Ro_ns0 = pt(Ro, nextS, 0);
+
+    addQuad(Ri_s0, Ro_sA, Ro_eA, Ri_e0);   // 톱니 경사 윗면(ramp)
+    addTri(Ri_s0, Ro_s0, Ro_sA);           // 좌측 플랭크
+    addTri(Ri_e0, Ro_eA, Ro_e0);           // 우측 플랭크
+    addQuad(Ro_s0, Ro_e0, Ro_eA, Ro_sA);   // 톱니 끝단 외벽
+    addQuad(Ri_e0, Ro_e0, Ro_ns0, Ri_ns0); // 치형 사이 홈 윗면
+  }
+
+  return { tris, Rp, Ro, Ri, Rb, ao, T, N };
+}
+
+/* ===================== STEP(AP214) 내보내기 ===================== */
+function trianglesToSTEP(tris, productName) {
+  const L = [];
+  let id = 0;
+  const nid = () => (++id);
+  const fmt = (n) => (isFinite(n) ? n : 0).toFixed(6);
+
+  const idAppCtx = nid();
+  const idAppProtocol = nid();
+  const idProdDefCtx = nid();
+  const idProdCtx = nid();
+  const idProduct = nid();
+  const idProductDefFormation = nid();
+  const idProductDef = nid();
+  const idProductDefShape = nid();
+  const idLenUnit = nid();
+  const idAngUnit = nid();
+  const idSolidAngUnit = nid();
+  const idUncertainty = nid();
+  const idGeomCtx = nid();
+  const idOrigin = nid();
+  const idZDir = nid();
+  const idXDir = nid();
+  const idAxisPlacement = nid();
+
+  L.push(`#${idAppProtocol}=APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#${idAppCtx});`);
+  L.push(`#${idAppCtx}=APPLICATION_CONTEXT('automotive_design');`);
+  L.push(`#${idProdDefCtx}=PRODUCT_DEFINITION_CONTEXT('part definition',#${idAppCtx},'design');`);
+  L.push(`#${idProdCtx}=PRODUCT_CONTEXT('',#${idAppCtx},'mechanical');`);
+  L.push(`#${idProduct}=PRODUCT('${productName}','${productName}','',(#${idProdCtx}));`);
+  L.push(`#${idProductDefFormation}=PRODUCT_DEFINITION_FORMATION('','',#${idProduct});`);
+  L.push(`#${idProductDef}=PRODUCT_DEFINITION('design','',#${idProductDefFormation},#${idProdDefCtx});`);
+  L.push(`#${idProductDefShape}=PRODUCT_DEFINITION_SHAPE('','',#${idProductDef});`);
+  L.push(`#${idLenUnit}=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));`);
+  L.push(`#${idAngUnit}=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));`);
+  L.push(`#${idSolidAngUnit}=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());`);
+  L.push(`#${idUncertainty}=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0E-6),#${idLenUnit},'distance_accuracy_value','confusion accuracy');`);
+  L.push(`#${idGeomCtx}=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${idUncertainty}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#${idLenUnit},#${idAngUnit},#${idSolidAngUnit}))REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'));`);
+  L.push(`#${idOrigin}=CARTESIAN_POINT('',(0.,0.,0.));`);
+  L.push(`#${idZDir}=DIRECTION('',(0.,0.,1.));`);
+  L.push(`#${idXDir}=DIRECTION('',(1.,0.,0.));`);
+  L.push(`#${idAxisPlacement}=AXIS2_PLACEMENT_3D('',#${idOrigin},#${idZDir},#${idXDir});`);
+
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const length = (a) => Math.hypot(a[0], a[1], a[2]);
+  const norm = (a) => { const l = length(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+  const ptId = (p) => { const i = nid(); L.push(`#${i}=CARTESIAN_POINT('',(${fmt(p[0])},${fmt(p[1])},${fmt(p[2])}));`); return i; };
+  const dirId = (d) => { const i = nid(); L.push(`#${i}=DIRECTION('',(${fmt(d[0])},${fmt(d[1])},${fmt(d[2])}));`); return i; };
