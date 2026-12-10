@@ -23,6 +23,7 @@
   }
   .row { display:flex; gap:8px; }
   .row > div { flex:1; }
+  .hint { font-size:11px; color:#6e7480; margin-top:3px; }
   button {
     width:100%; padding:10px; margin-top:8px; border:none; border-radius:8px;
     font-size:13px; font-weight:600; cursor:pointer; transition:.15s;
@@ -49,6 +50,7 @@
     <p class="desc">
       페이스(크라운) 기어를 파라메트릭으로 생성해 3D로 미리보고, STEP(.stp) 또는 STL로 내보냅니다.
       치형은 정밀 인볼류트가 아닌 단순화된 직선(사다리꼴) 치형이며, 톱니 높이는 외측에서 중심 쪽으로 선형 테이퍼됩니다.
+      모듈과 피치원 지름은 서로 연동되어 자동 계산됩니다.
     </p>
 
     <fieldset>
@@ -60,9 +62,13 @@
         </div>
         <div>
           <label>모듈 (m, mm)</label>
-          <input type="number" id="moduleVal" value="3" min="0.1" step="0.1">
+          <input type="number" id="moduleVal" value="3" min="0.01" step="0.1">
         </div>
       </div>
+      <label>피치원 지름 (Dp, mm)</label>
+      <input type="number" id="pitchDiameter" value="48" min="0.1" step="0.5">
+      <div class="hint">모듈·잇수와 자동 연동됩니다 (Dp = m × N)</div>
+
       <div class="row">
         <div>
           <label>어덴덤 계수</label>
@@ -414,6 +420,38 @@ function updateMesh(tris) {
   scene.add(wireMesh);
 }
 
+/* ===================== 모듈 ↔ 피치원 지름 양방향 동기화 ===================== */
+const teethInput = document.getElementById('teeth');
+const moduleInput = document.getElementById('moduleVal');
+const pitchDiameterInput = document.getElementById('pitchDiameter');
+let syncing = false;
+
+function syncFromModule() {
+  if (syncing) return;
+  syncing = true;
+  const N = parseFloat(teethInput.value);
+  const m = parseFloat(moduleInput.value);
+  if (N > 0 && m > 0) {
+    pitchDiameterInput.value = (m * N).toFixed(4);
+  }
+  syncing = false;
+}
+
+function syncFromPitchDiameter() {
+  if (syncing) return;
+  syncing = true;
+  const N = parseFloat(teethInput.value);
+  const Dp = parseFloat(pitchDiameterInput.value);
+  if (N > 0 && Dp > 0) {
+    moduleInput.value = (Dp / N).toFixed(4);
+  }
+  syncing = false;
+}
+
+teethInput.addEventListener('input', syncFromModule);       // 잇수 변경 시: 모듈 고정, 피치원 지름 재계산
+moduleInput.addEventListener('input', syncFromModule);      // 모듈 변경 시: 피치원 지름 재계산
+pitchDiameterInput.addEventListener('input', syncFromPitchDiameter); // 피치원 지름 변경 시: 모듈 재계산
+
 /* ===================== UI 바인딩 ===================== */
 function readParams() {
   return {
@@ -440,6 +478,7 @@ function rebuild() {
     currentData = buildCrownGear(p);
     updateMesh(currentData.tris);
     document.getElementById('stats').innerHTML =
+      `피치원 지름(Dp): <b>${(currentData.Rp * 2).toFixed(2)} mm</b><br>` +
       `피치 반지름(Rp): <b>${currentData.Rp.toFixed(2)} mm</b><br>` +
       `외측 반지름(Ro): <b>${currentData.Ro.toFixed(2)} mm</b><br>` +
       `이뿌리 반지름(Ri): <b>${currentData.Ri.toFixed(2)} mm</b><br>` +
@@ -496,6 +535,7 @@ document.getElementById('btnStl').addEventListener('click', () => {
 
 /* ===================== 초기화 ===================== */
 initViewer();
+syncFromModule();
 rebuild();
 </script>
 </body>
