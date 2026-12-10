@@ -251,3 +251,255 @@ function trianglesToSTEP(tris, productName) {
 
   const ptId = (p) => { const i = nid(); L.push(`#${i}=CARTESIAN_POINT('',(${fmt(p[0])},${fmt(p[1])},${fmt(p[2])}));`); return i; };
   const dirId = (d) => { const i = nid(); L.push(`#${i}=DIRECTION('',(${fmt(d[0])},${fmt(d[1])},${fmt(d[2])}));`); return i; };
+
+  const dirId = (d) => { const i = nid(); L.push(`#${i}=DIRECTION('',(${fmt(d[0])},${fmt(d[1])},${fmt(d[2])}));`); return i; };
+
+  const faceIds = [];
+  for (const tri of tris) {
+    const [p0, p1, p2] = tri;
+    const e1 = sub(p1, p0), e2 = sub(p2, p0);
+    const cr = cross(e1, e2);
+    if (length(cr) < 1e-12) continue; // 퇴화 삼각형 건너뜀
+    const normal = norm(cr);
+
+    const v0 = ptId(p0), v1 = ptId(p1), v2 = ptId(p2);
+    const vx0 = nid(); L.push(`#${vx0}=VERTEX_POINT('',#${v0});`);
+    const vx1 = nid(); L.push(`#${vx1}=VERTEX_POINT('',#${v1});`);
+    const vx2 = nid(); L.push(`#${vx2}=VERTEX_POINT('',#${v2});`);
+
+    function edge(va, vb, pa, pb) {
+      const dir = norm(sub(pb, pa));
+      const d = dirId(dir);
+      const vecId = nid(); L.push(`#${vecId}=VECTOR('',#${d},${fmt(length(sub(pb, pa)))});`);
+      const lineId = nid(); L.push(`#${lineId}=LINE('',#${ptId(pa)},#${vecId});`);
+      const ecId = nid(); L.push(`#${ecId}=EDGE_CURVE('',#${va},#${vb},#${lineId},.T.);`);
+      return ecId;
+    }
+    const ec01 = edge(vx0, vx1, p0, p1);
+    const ec12 = edge(vx1, vx2, p1, p2);
+    const ec20 = edge(vx2, vx0, p2, p0);
+
+    const oe01 = nid(); L.push(`#${oe01}=ORIENTED_EDGE('',*,*,#${ec01},.T.);`);
+    const oe12 = nid(); L.push(`#${oe12}=ORIENTED_EDGE('',*,*,#${ec12},.T.);`);
+    const oe20 = nid(); L.push(`#${oe20}=ORIENTED_EDGE('',*,*,#${ec20},.T.);`);
+
+    const loopId = nid(); L.push(`#${loopId}=EDGE_LOOP('',(#${oe01},#${oe12},#${oe20}));`);
+    const boundId = nid(); L.push(`#${boundId}=FACE_OUTER_BOUND('',#${loopId},.T.);`);
+
+    const planeOrigin = ptId(p0);
+    const planeZ = dirId(normal);
+    const planeX = dirId(norm(e1));
+    const planeAxis = nid(); L.push(`#${planeAxis}=AXIS2_PLACEMENT_3D('',#${planeOrigin},#${planeZ},#${planeX});`);
+    const planeId = nid(); L.push(`#${planeId}=PLANE('',#${planeAxis});`);
+
+    const faceId = nid(); L.push(`#${faceId}=ADVANCED_FACE('',(#${boundId}),#${planeId},.T.);`);
+    faceIds.push(faceId);
+  }
+
+  const shellId = nid();
+  L.push(`#${shellId}=CLOSED_SHELL('',(${faceIds.map(f => '#' + f).join(',')}));`);
+  const solidId = nid();
+  L.push(`#${solidId}=MANIFOLD_SOLID_BREP('${productName}',#${shellId});`);
+
+  const shapeRepId = nid();
+  L.push(`#${shapeRepId}=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${solidId},#${idAxisPlacement}),#${idGeomCtx});`);
+  const shapeDefRelId = nid();
+  L.push(`#${shapeDefRelId}=SHAPE_DEFINITION_REPRESENTATION(#${idProductDefShape},#${shapeRepId});`);
+
+  const dataLines = L.join('\n');
+
+  const header = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('${productName}.stp','${new Date().toISOString()}',('web'),('crown-gear-generator'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+`;
+  const footer = `ENDSEC;
+END-ISO-10303-21;
+`;
+  return header + dataLines + '\n' + footer;
+}
+
+/* ===================== STL 내보내기 (ASCII) ===================== */
+function trianglesToSTLASCII(tris, name) {
+  const lines = [`solid ${name}`];
+  for (const [p0, p1, p2] of tris) {
+    const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    lines.push(`  facet normal ${nx.toFixed(6)} ${ny.toFixed(6)} ${nz.toFixed(6)}`);
+    lines.push(`    outer loop`);
+    for (const p of [p0, p1, p2]) {
+      lines.push(`      vertex ${p[0].toFixed(6)} ${p[1].toFixed(6)} ${p[2].toFixed(6)}`);
+    }
+    lines.push(`    endloop`);
+    lines.push(`  endfacet`);
+  }
+  lines.push(`endsolid ${name}`);
+  return lines.join('\n');
+}
+
+/* ===================== Three.js 뷰어 ===================== */
+let scene, camera, renderer, controls, mesh, wireMesh, currentData;
+
+function initViewer() {
+  const container = document.getElementById('viewer');
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1b1d22);
+
+  camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 5000);
+  camera.position.set(80, -80, 80);
+  camera.up.set(0, 0, 1);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  container.appendChild(renderer.domElement);
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x303040, 1.0);
+  scene.add(hemi);
+  const dir1 = new THREE.DirectionalLight(0xffffff, 0.8);
+  dir1.position.set(100, 100, 150);
+  scene.add(dir1);
+  const dir2 = new THREE.DirectionalLight(0xffffff, 0.4);
+  dir2.position.set(-100, -100, -50);
+  scene.add(dir2);
+
+  const grid = new THREE.GridHelper(200, 20, 0x444851, 0x30323a);
+  grid.rotation.x = Math.PI / 2;
+  scene.add(grid);
+
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+
+  window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+
+  animate();
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+function updateMesh(tris) {
+  if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); }
+  if (wireMesh) { scene.remove(wireMesh); wireMesh.geometry.dispose(); wireMesh.material.dispose(); }
+
+  const positions = new Float32Array(tris.length * 9);
+  let idx = 0;
+  for (const [p0, p1, p2] of tris) {
+    positions[idx++] = p0[0]; positions[idx++] = p0[1]; positions[idx++] = p0[2];
+    positions[idx++] = p1[0]; positions[idx++] = p1[1]; positions[idx++] = p1[2];
+    positions[idx++] = p2[0]; positions[idx++] = p2[1]; positions[idx++] = p2[2];
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8fd3ff, metalness: 0.2, roughness: 0.5, side: THREE.DoubleSide });
+  mesh = new THREE.Mesh(geom, mat);
+  scene.add(mesh);
+
+  const wireGeom = new THREE.WireframeGeometry(geom);
+  wireMesh = new THREE.LineSegments(wireGeom, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.15 }));
+  wireMesh.visible = document.getElementById('wireframe').checked;
+  scene.add(wireMesh);
+}
+
+/* ===================== UI 바인딩 ===================== */
+function readParams() {
+  return {
+    teeth: parseInt(document.getElementById('teeth').value, 10),
+    module: parseFloat(document.getElementById('moduleVal').value),
+    addendumCoeff: parseFloat(document.getElementById('addendumCoeff').value),
+    innerRatio: parseFloat(document.getElementById('innerRatio').value),
+    toothFactor: parseFloat(document.getElementById('toothFactor').value),
+    boreDiameter: parseFloat(document.getElementById('boreDiameter').value),
+    thickness: parseFloat(document.getElementById('thickness').value),
+    arcSegments: parseInt(document.getElementById('arcSegments').value, 10)
+  };
+}
+
+function setStatus(msg, isError) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = isError ? 'error' : '';
+}
+
+function rebuild() {
+  try {
+    const p = readParams();
+    currentData = buildCrownGear(p);
+    updateMesh(currentData.tris);
+    document.getElementById('stats').innerHTML =
+      `피치 반지름(Rp): <b>${currentData.Rp.toFixed(2)} mm</b><br>` +
+      `외측 반지름(Ro): <b>${currentData.Ro.toFixed(2)} mm</b><br>` +
+      `이뿌리 반지름(Ri): <b>${currentData.Ri.toFixed(2)} mm</b><br>` +
+      `톱니 높이: <b>${currentData.ao.toFixed(2)} mm</b><br>` +
+      `삼각형 수: <b>${currentData.tris.length}</b>`;
+    setStatus('생성 완료.');
+  } catch (err) {
+    setStatus('오류: ' + err.message, true);
+    console.error(err);
+  }
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.getElementById('btnRebuild').addEventListener('click', rebuild);
+document.getElementById('wireframe').addEventListener('change', (e) => {
+  if (wireMesh) wireMesh.visible = e.target.checked;
+});
+document.getElementById('btnStep').addEventListener('click', () => {
+  if (!currentData) return;
+  try {
+    setStatus('STEP 파일 생성 중... (삼각형 수가 많으면 다소 시간이 걸릴 수 있습니다)');
+    setTimeout(() => {
+      const stepText = trianglesToSTEP(currentData.tris, 'crown_gear');
+      downloadBlob(stepText, 'crown_gear.stp', 'application/step');
+      setStatus('STEP 파일 다운로드 완료.');
+    }, 50);
+  } catch (err) {
+    setStatus('STEP 생성 오류: ' + err.message, true);
+    console.error(err);
+  }
+});
+document.getElementById('btnStl').addEventListener('click', () => {
+  if (!currentData) return;
+  try {
+    const stlText = trianglesToSTLASCII(currentData.tris, 'crown_gear');
+    downloadBlob(stlText, 'crown_gear.stl', 'model/stl');
+    setStatus('STL 파일 다운로드 완료.');
+  } catch (err) {
+    setStatus('STL 생성 오류: ' + err.message, true);
+    console.error(err);
+  }
+});
+
+/* ===================== 초기화 ===================== */
+initViewer();
+rebuild();
+</script>
+</body>
+</html>
+
